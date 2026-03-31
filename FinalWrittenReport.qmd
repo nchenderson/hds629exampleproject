@@ -1,6 +1,6 @@
 ---
 title: "Example of a Project"
-format: html
+format: docx
 editor: visual
 ---
 
