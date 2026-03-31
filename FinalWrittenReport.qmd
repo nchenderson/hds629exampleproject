@@ -9,11 +9,7 @@ editor: visual
 It will be useful to read in data files directly from the MSK-CHORD github repository directly. For example, let's first define the urls for the `clinical_patient` and `treatment_timeline` files first
 
 
-```{r, message=FALSE}
-## If loading an R package that always includes a message when loading, 
-## you can include message=FALSE at the top of the R chunk
-library(dplyr)
-
+```{r}
 url_clipat <- paste("https://media.githubusercontent.com/media/cBioPortal/datahub", 
                     "/refs/heads/master/public/msk_chord_2024/data_clinical_patient.txt",
                     sep="")
@@ -27,28 +23,55 @@ sep="")
 
 Now, read in these three files into R:
 ```{r, echo=TRUE}
-clinical_patient <- read.delim(url_clipat, comment.char="#")
-clinical_samp <- read.delim(url_clisamp, comment.char="#")
-trtment <- read.delim(url_trt, comment.char="#")
+clinical_patient <- read.delim(url_clipat, comment.char="#", 
+                               stringsAsFactors = TRUE)
+clinical_samp <- read.delim(url_clisamp, comment.char="#",
+                            stringsAsFactors = TRUE)
+trtment <- read.delim(url_trt, comment.char="#",
+                      stringsAsFactors = TRUE)
 
 dim(clinical_patient)
 dim(clinical_samp)
 dim(trtment)
 ```
 
+## Use of R packages
+
+For the purposes of reproducibility, try to minimize the use of extra **R packages**. Every time you use an external R package, you introduce a **"dependency."** The use of excessive R packages is among the most common reason R code breaks when you try to run R code a few years after originally written. Functions get deprecated, default arguments change, and sometimes packages are completely removed from CRAN.
+
+* If you only need a package for a direct calculation or a data manipulation that could easily be done in base R with a few extra lines of code, 
+it is better to use **base R**. The exception to this is the use of standard,
+well-known packages for data manipulation such as `dplyr` or `data.table`. Using these for general data cleaning tasks is more reasonable.
+
+* Try not to load complex ecosystem packages if you only need one, isolated function. You can often write this function yourself or find a simpler
+R package which has a similar function. 
+
+* When you do include an R package, you technically want to include the version
+number of that package. 
+```{r, echo=TRUE, message=FALSE}
+## If loading an R package that always includes a message when loading, 
+## you can include message=FALSE at the top of the R chunk
+
+## Version 1.1.4
+library(dplyr)
+## Version 4.0.1
+library(ggplot2)
+```
+
 ## Generating a Partial Dependence Plot for Random Survival Forest
 
-```{r, eval=FALSE}
+```{r}
 ## First create a status variable that is binary 1 or 0
 ## for whether or not a death occurred
-clinical_patient$status <- ifelse(clindat$OS_STATUS=="1:DECEASED", 1, 0)
+clinical_patient$status <- ifelse(clinical_patient$OS_STATUS=="1:DECEASED", 1, 0)
 
 ## Look at first 2000 observations
 clindats <- clinical_patient[1:2000,]
 ```
 
 ### Fitting the random survival forest
-```{r, eval=FALSE}
+```{r}
+## Version 3.6.0
 library(randomForestSRC)
 
 rsf_model <- rfsrc(Surv(OS_MONTHS, status) ~ GENDER + CURRENT_AGE_DEID + STAGE_HIGHEST_RECORDED,
@@ -62,19 +85,27 @@ rsf_model$time.interest[99]
 rsf_model$survival[1,99]  ## Survival at 36 months for person 1
 
 ## Fitted survival curve for first person
-plot(rsf_model$time.interest, rsf_model$survival[1,], type="s")
+plot(rsf_model$time.interest, rsf_model$survival[1,], type="s",
+     xlab="Months", ylab="Survival Probability", las=1)
+```
 
+
+### Partial Dependence Function for Two Separate Groups
+
+```{r}
+## Create stage 1-3 and stage 4 subgroups
 clindat_S1 <- subset(clindats, STAGE_HIGHEST_RECORDED=="Stage 1-3")
 clindat_S4 <- subset(clindats, STAGE_HIGHEST_RECORDED=="Stage 4")
 
-## Compute PD function for ages: 35-85, separated by Stage
+## Compute PD function for ages: 40-80, separated by Stage
 ## PD function is for survival at 36 months
-u.seq <- seq(35, 85, length.out=50)
-pdfun1 <- pdfun4 <- rep(NA, 50)
+ngrid <- 50
+u.seq <- seq(40, 80, length.out=ngrid)
+pdfun1 <- pdfun4 <- rep(NA, ngrid)
 clindat_tmp1 <- clindat_S1
 clindat_tmp4 <- clindat_S4
 
-for(k in 1:50) {
+for(k in 1:ngrid) {
     clindat_tmp1$CURRENT_AGE_DEID <- rep(u.seq[k], nrow(clindat_tmp1))
     clindat_tmp4$CURRENT_AGE_DEID <- rep(u.seq[k], nrow(clindat_tmp4))
    
@@ -83,16 +114,19 @@ for(k in 1:50) {
    
     pdfun1[k] <- mean(rsf_tmp1$survival[,99])
     pdfun4[k] <- mean(rsf_tmp4$survival[,99])
-   
-    print(k)
 }
-lw4 <- lowess(u.seq, pdfun4)
-lw1 <- lowess(u.seq, pdfun1)
 
-plot(u.seq, pdfun1, xlab="Age", ylab="3-year survival", ylim=c(0,1))
-points(u.seq, pdfun4, col="red")
-lines(lw4$x, lw4$y, col="red")
-lines(lw1$x, lw1$y)
+## Store results in a data frame and plot
+PDdat <- data.frame(PDFunction=c(pdfun1, pdfun4), 
+                   age=rep(u.seq, 2),
+                   stage=rep(c("Stage 1-3", "Stage 4"), each=ngrid))
+
+pp <- ggplot(PDdat) + 
+      aes(x=age, y=PDFunction, color=stage) + 
+      geom_point(size=2) + 
+      geom_smooth() + 
+      ylab("3-year survival")
+pp
 ```
 
 
